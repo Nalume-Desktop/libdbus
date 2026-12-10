@@ -7,6 +7,7 @@ const WaitIo = @import("test_support/WaitIo.zig");
 test {
     _ = @import("client_integration_tests.zig");
     _ = @import("server_integration_tests.zig");
+    _ = @import("runtime_integration_tests.zig");
 }
 
 fn connect(io: std.Io) !d.Connection {

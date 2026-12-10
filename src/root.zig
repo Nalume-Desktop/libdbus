@@ -3,6 +3,10 @@ pub const c = @import("dbus_c");
 pub const Connection = @import("Connection.zig");
 pub const PendingCall = @import("PendingCall.zig");
 pub const Driver = @import("Driver.zig");
+pub const DriverLoop = @import("DriverLoop.zig");
+pub const BusRuntime = @import("BusRuntime.zig");
+pub const SignalStream = BusRuntime.SignalStream;
+pub const ObjectStream = BusRuntime.ObjectStream;
 pub const Message = @import("Message.zig");
 pub const Error = @import("Error.zig");
 pub const Iter = @import("Iter.zig");
@@ -32,6 +36,7 @@ pub const Signature = types.Signature;
 pub const UnixFd = types.UnixFd;
 
 test {
+    _ = DriverLoop;
     _ = @import("tests.zig");
     _ = @import("writer_tests.zig");
     _ = @import("message_tests.zig");
