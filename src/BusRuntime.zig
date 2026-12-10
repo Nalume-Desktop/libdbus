@@ -178,6 +178,7 @@ stopping: bool = false,
 actor_exited: bool = false,
 connected: std.atomic.Value(bool) = .init(false),
 disconnected_event: std.Io.Event = .unset,
+actor_exited_event: std.Io.Event = .unset,
 actor_future: ?std.Io.Future(void) = null,
 
 pub fn connect(gpa: Allocator, io: std.Io, bus: Connection.Bus, detail: *NativeError) !*Self {
@@ -310,10 +311,11 @@ pub fn callChecked(self: *Self, request: *const Message, options: Remote.Options
 /// Supports std.Io cancellation during setup.
 pub fn subscribe(self: *Self, match: SignalMatch, options: SubscribeOptions) !*SignalStream {
     if (options.queue_capacity == 0) return error.InvalidQueueCapacity;
+    var stream_owned = true;
     const stream = try self.gpa.create(SignalStream);
-    errdefer self.gpa.destroy(stream);
+    errdefer if (stream_owned) self.gpa.destroy(stream);
     const buffer = try self.gpa.alloc(Message, options.queue_capacity);
-    errdefer self.gpa.free(buffer);
+    errdefer if (stream_owned) self.gpa.free(buffer);
     stream.* = .{
         .runtime = self,
         .io = self.io,
@@ -332,7 +334,8 @@ pub fn subscribe(self: *Self, match: SignalMatch, options: SubscribeOptions) !*S
         self.cancelCommand(&cmd);
         cmd.done.waitUncancelable(self.io);
         if (cmd.kind.subscribe.result) |_| {
-            // Setup raced and completed just as we canceled; tear down cleanly.
+            // Setup raced and completed just as we canceled; stream.deinit() frees stream + buffer.
+            stream_owned = false;
             stream.deinit();
             return err;
         } else |_| {
@@ -389,12 +392,10 @@ fn enqueue(self: *Self, cmd: *Command) bool {
 fn submitAndWaitUncancelable(self: *Self, cmd: *Command) void {
     if (!self.enqueue(cmd)) {
         switch (cmd.kind) {
-            .unsubscribe => |stream| {
-                // Actor already exited and cleaned up all subscriptions.
-                stream.subscription.deinit();
-            },
-            .unregister_object => |stream| {
-                stream.registration.deinit();
+            .unsubscribe, .unregister_object => {
+                // Wait until shutdownActor() finishes detaching all streams on the actor task
+                // so caller-side cleanup cannot race with actor teardown.
+                self.actor_exited_event.waitUncancelable(self.io);
             },
             else => {},
         }
@@ -457,12 +458,10 @@ fn actorMain(self: *Self) void {
         if (self.shouldStop()) return;
 
         if (!more and !self.hasMailboxWork()) {
-            if (!self.connection.isConnected()) {
-                // Disconnected: only wait on wake_fd for stop/cleanup commands.
-                self.driver.wait(null) catch {};
-            } else {
-                self.driver.wait(null) catch {};
-            }
+            self.driver.wait(null) catch {
+                self.connection.close();
+                return;
+            };
         }
     }
 }
@@ -545,6 +544,7 @@ fn shutdownActor(self: *Self) void {
 
     self.connection.detachDriver();
     self.disconnected_event.set(self.io);
+    self.actor_exited_event.set(self.io);
 }
 
 fn detachSignalStream(self: *Self, stream: *SignalStream) void {

@@ -29,10 +29,8 @@ registered: std.ArrayList(c_int) = .empty,
 watch_snapshot: std.ArrayList(WatchEntry) = .empty,
 timer_snapshot: std.ArrayList(TimerEntry) = .empty,
 poll_fds: std.ArrayList(std.posix.pollfd) = .empty,
-ready_events: std.ArrayList(linux.epoll_event) = .empty,
 watches_dirty: bool = true,
 generation: u64 = 0,
-failure: ?anyerror = null,
 
 pub fn init(gpa: std.mem.Allocator, io: std.Io) !Self {
     const epoll_fd = epoll_create1(linux.EPOLL.CLOEXEC);
@@ -55,7 +53,6 @@ pub fn deinit(self: *Self) void {
     self.watch_snapshot.deinit(self.gpa);
     self.timer_snapshot.deinit(self.gpa);
     self.poll_fds.deinit(self.gpa);
-    self.ready_events.deinit(self.gpa);
 }
 
 /// Thread-safe wakeup for wait(). Safe to call from any thread or libdbus hook.
@@ -88,7 +85,6 @@ pub fn hooks(self: *Self) Driver.Hooks {
 
 /// Synchronize epoll watch registrations after hooks have run.
 pub fn sync(self: *Self) !void {
-    if (self.failure) |err| return err;
     if (!self.watches_dirty) return;
     for (self.registered.items) |fd| {
         if (epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_DEL, fd, null) != 0) switch (std.posix.errno(-1)) {
@@ -138,9 +134,8 @@ pub fn wait(self: *Self, max_wait_ms: ?i32) !void {
     if (self.nextTimeoutMs()) |timer_ms| {
         timeout = if (timeout < 0) timer_ms else @min(timeout, timer_ms);
     }
-    try self.ready_events.resize(self.gpa, self.registered.items.len + 1);
-    const events = self.ready_events.items;
-    const rc = epoll_wait(self.epoll_fd, events.ptr, @intCast(events.len), timeout);
+    var events: [16]linux.epoll_event = undefined;
+    const rc = epoll_wait(self.epoll_fd, &events, events.len, timeout);
     if (rc < 0) switch (std.posix.errno(rc)) {
         .INTR => return,
         else => return error.SystemCallFailed,
@@ -149,7 +144,6 @@ pub fn wait(self: *Self, max_wait_ms: ?i32) !void {
 
 /// Nonblocking turn: drains wake_fd, dispatches ready watches, and fires due timers.
 pub fn step(self: *Self) !void {
-    if (self.failure) |err| return err;
     try drainFd(self.wake_fd);
 
     try self.watch_snapshot.resize(self.gpa, self.watches.items.len);
