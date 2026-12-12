@@ -4,6 +4,7 @@ pub const Connection = @import("Connection.zig");
 pub const PendingCall = @import("PendingCall.zig");
 pub const Driver = @import("Driver.zig");
 pub const DriverLoop = @import("DriverLoop.zig");
+pub const Transport = @import("Transport.zig");
 pub const BusRuntime = @import("BusRuntime.zig");
 pub const SignalStream = BusRuntime.SignalStream;
 pub const ObjectStream = BusRuntime.ObjectStream;
